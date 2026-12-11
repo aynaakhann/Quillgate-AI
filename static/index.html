@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PrivaScout — Privacy-First Research Agent</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <strong>PrivaScout</strong>
+      <span class="subtitle">Local-First Research Agent</span>
+    </div>
+    <div class="topbar-right">
+      <span id="route-badge" class="badge badge-local">Local-First</span>
+      <span id="user-label" class="user-label">Local Workspace</span>
+    </div>
+  </header>
+
+  <main id="app-view" class="workspace">
+    <section class="panel panel-left">
+      <div class="card">
+        <h2>Research Task</h2>
+        <form id="research-form" class="stack">
+          <label class="field">
+            <span>Topic or Question</span>
+            <textarea id="topic-input" rows="3" required placeholder="e.g., Community strategies for hypertension screening and blood pressure control"></textarea>
+          </label>
+          <label class="field">
+            <span>Public URLs (one per line, optional)</span>
+            <textarea id="urls-input" rows="3" placeholder="https://example.org/article"></textarea>
+          </label>
+          <label class="field">
+            <span>Upload Sensitive Docs (.txt, .md, .pdf)</span>
+            <input id="files-input" type="file" multiple accept=".txt,.md,.pdf" />
+          </label>
+          <div class="toggles">
+            <label class="toggle">
+              <input id="use-cached-input" type="checkbox" autocomplete="off" />
+              <span>Include cached-sources/ (sample offline docs)</span>
+            </label>
+            <label class="toggle">
+              <input id="offline-mode-input" type="checkbox" autocomplete="off" />
+              <span>Offline mode (disable cloud &amp; live scraping)</span>
+            </label>
+            <label class="toggle">
+              <input id="allow-cloud-input" type="checkbox" autocomplete="off" />
+              <span>Use cloud quality (opt-in; redacts &amp; asks approval)</span>
+            </label>
+          </div>
+          <div class="actions-row">
+            <button id="run-btn" class="btn btn-primary" type="submit">Run Research Agents</button>
+            <button id="chat-test-btn" class="btn btn-secondary" type="button">Test Local Stream</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <h3>Collected Sources</h3>
+        <ul id="sources-list" class="sources-list">
+          <li class="muted small">Sources will appear here as the Collector runs.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="panel panel-center">
+      <div class="card">
+        <div class="pipeline-steps" id="pipeline-steps">
+          <span class="step-pill" data-agent="collector">1. Collector</span>
+          <span class="step-pill" data-agent="router">2. Router</span>
+          <span class="step-pill" data-agent="analyst">3. Analyst</span>
+          <span class="step-pill" data-agent="writer">4. Writer</span>
+          <span class="step-pill" data-agent="fact_checker">5. Fact-checker</span>
+        </div>
+        <div id="route-banner" class="route-banner hidden"></div>
+        <div id="health-banner" class="alert alert-warn hidden">
+          Not medical advice. Review by a human.
+        </div>
+        <div id="warning-banner" class="alert alert-warn hidden"></div>
+        <div id="pipeline-error" class="alert alert-error hidden"></div>
+      </div>
+
+      <div class="card report-card">
+        <div class="card-header">
+          <h2>Live Report</h2>
+          <span id="stream-indicator" class="badge badge-muted">Idle</span>
+        </div>
+        <div id="report-output" class="report-output muted">
+          Submit a topic to watch PrivaScout stream live token by token.
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Fact-Checker Verifications</h3>
+        <ul id="claims-list" class="claims-list">
+          <li class="muted small">Cited claims will be checked against their source chunks.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="panel panel-right">
+      <div class="card">
+        <div class="card-header">
+          <h2>Privacy Dashboard</h2>
+          <button id="verify-audit-btn" class="btn btn-ghost btn-sm" type="button">Verify Audit Chain</button>
+        </div>
+        <div class="stats-grid">
+          <div class="stat-box">
+            <span class="stat-label">Data Kept Local</span>
+            <strong id="stat-pct-local" class="stat-value">100%</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Sent to Cloud</span>
+            <strong id="stat-bytes-cloud" class="stat-value">0 B</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Est. Cost Saved</span>
+            <strong id="stat-cost-saved" class="stat-value">$0.0000</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Claims Verified / Flagged</span>
+            <strong id="stat-claims" class="stat-value">0 / 0</strong>
+          </div>
+          <div class="stat-box stat-box-wide">
+            <span class="stat-label">Citation Groundedness</span>
+            <strong id="stat-groundedness" class="stat-value">100%</strong>
+          </div>
+        </div>
+        <div id="audit-status" class="muted small"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3>Encrypted Report History</h3>
+          <button id="refresh-history-btn" class="btn btn-ghost btn-sm" type="button">Refresh</button>
+        </div>
+        <ul id="history-list" class="history-list">
+          <li class="muted small">No saved reports yet.</li>
+        </ul>
+        <div class="danger-zone">
+          <button id="delete-data-btn" class="btn btn-danger btn-sm" type="button">Delete All My Data</button>
+          <span id="delete-status" class="muted small"></span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="approval-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <h2 id="modal-title">Approve Cloud Payload?</h2>
+      <p id="modal-meta" class="muted small"></p>
+      <div id="modal-redactions" class="redaction-chips"></div>
+      <label class="field">
+        <span>Exact payload that will leave your device:</span>
+        <pre id="modal-payload" class="payload-preview"></pre>
+      </label>
+      <p class="muted tiny">SHA-256: <code id="modal-sha"></code></p>
+      <div class="actions-row modal-actions">
+        <button id="approve-send-btn" class="btn btn-primary" type="button">Approve &amp; Send</button>
+        <button id="deny-send-btn" class="btn btn-secondary" type="button">Deny (Stay Local)</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
