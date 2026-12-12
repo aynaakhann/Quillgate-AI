@@ -132,3 +132,5 @@ def test_stats_percentage_calculation() -> None:
     )
     assert s["pct_local"] == 94.0
     assert s["estimated_cost_saved_usd"] > 0
+    assert s["bytes_cloud"] == 600
+    assert s["groundedness_pct"] == 80.0

@@ -1,4 +1,7 @@
-"""PII detection, reversible placeholder redaction, and local restoration."""
+"""Redact sensitive Writer inputs with regexes and local name detection.
+
+The placeholder map stays in memory for local restoration after writing.
+"""
 
 from __future__ import annotations
 

@@ -1,4 +1,7 @@
-"""Local and cloud OpenAI-compatible async streaming gateway."""
+"""Stream Quillgate AI model replies through Ollama or the approved cloud Writer.
+
+Cloud calls validate the approved prompt digest at this gateway.
+"""
 
 from __future__ import annotations
 

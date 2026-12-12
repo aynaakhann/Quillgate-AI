@@ -30,6 +30,7 @@ async def test_redact_and_restore_regex_and_llm_names(
     assert "[PHONE_1]" in res.redacted_text
     assert "[ID_1]" in res.redacted_text
     assert "[PERSON_1]" in res.redacted_text
+    assert res.counts == {"email": 1, "phone": 1, "id": 1, "person": 1}
 
     restored = redact.restore_text(res.redacted_text, res.mapping)
     assert restored == sample

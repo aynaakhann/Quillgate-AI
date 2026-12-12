@@ -1,3 +1,5 @@
+# Install from the Quillgate AI repository root. Ollama runs separately.
+# Dependencies include the FastAPI app, optional MCP server, and test tools.
 fastapi>=0.115.0
 uvicorn[standard]>=0.32.0
 openai>=1.55.0

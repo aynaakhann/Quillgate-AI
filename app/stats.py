@@ -1,4 +1,7 @@
-"""Privacy metrics: local vs cloud byte counts, estimated API cost saved, claim stats."""
+"""Summarize estimated model traffic, API cost savings, and claim checks.
+
+Traffic totals include tracked inputs and outputs. HTTP page downloads and protocol overhead are excluded.
+"""
 
 from __future__ import annotations
 

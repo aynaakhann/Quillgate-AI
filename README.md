@@ -10,7 +10,14 @@ The recording shows real local inference on a synthetic document and labels the 
 
 ## Quickstart
 
-Use Python 3.10 or later and Ollama. The Windows setup and local model runs were verified with Python 3.13. Open Ollama or start `ollama serve` in a separate terminal before pulling the models. [Ollama setup guide](https://docs.ollama.com/quickstart)
+Clone the repository and open a terminal in the new folder:
+
+```text
+git clone https://github.com/aynaakhann/Quillgate-AI.git
+cd Quillgate-AI
+```
+
+Use Python 3.10 or later and Ollama. The Windows setup and local model runs were verified with Python 3.13. The browser UI requires no Node.js build, and you can use any editor. Open Ollama or start `ollama serve` in a separate terminal before pulling the models. [Ollama setup guide](https://docs.ollama.com/quickstart)
 
 ```text
 ollama pull llama3.2:1b
@@ -18,7 +25,7 @@ ollama pull qwen2.5:1.5b
 ollama pull gemma3:1b
 ```
 
-Run the commands for your shell from the repository root. They create a local `.env` with a generated secret if the file is missing. The app creates `quillgate.db` on first startup.
+Run the commands for your shell from the repository root. They create a local `.env` with a generated secret if the file is missing. The app creates `quillgate.db` on first startup. Each teammate creates their own account in their local app. The offline workflow needs no cloud API key or shared database.
 
 ### Windows PowerShell
 

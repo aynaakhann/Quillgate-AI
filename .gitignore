@@ -1,5 +1,6 @@
 .venv/
 venv/
+/.cursor/
 .env
 .env.*
 !.env.example
