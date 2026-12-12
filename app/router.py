@@ -117,6 +117,8 @@ async def route_task(
     allow_cloud: bool = False,
     use_llm: bool = True,
     router_model: Optional[str] = None,
+    allow_public_cloud: Optional[bool] = None,
+    allow_sensitive_cloud: Optional[bool] = None,
 ) -> RouteDecision:
     """Classify task + sources and decide local vs cloud execution policy."""
     triggers: list[str] = []
@@ -150,6 +152,9 @@ async def route_task(
         is_health = is_health or llm_health
 
     level = "Sensitive" if triggers else "Public"
+    permission = allow_sensitive_cloud if level == "Sensitive" else allow_public_cloud
+    if permission is not None:
+        allow_cloud = permission
 
     if offline_mode:
         return RouteDecision(

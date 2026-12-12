@@ -14,7 +14,7 @@ from app.collector import collect_url as _collect_url
 from app.redact import redact_text as _redact_text
 from app.router import route_task as _route_task
 
-mcp = MCPServer("privascout")
+mcp = MCPServer("quillgate-ai")
 
 
 @mcp.tool()

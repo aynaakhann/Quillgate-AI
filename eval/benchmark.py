@@ -1,4 +1,4 @@
-"""Offline reproducible evaluation benchmark for PrivaScout's privacy & retrieval modules."""
+"""Offline reproducible evaluation benchmark for Quillgate AI's privacy & retrieval modules."""
 
 from __future__ import annotations
 
@@ -80,7 +80,7 @@ async def run_benchmark() -> None:
         claims_unsupported=2,
     )
 
-    print("=== PrivaScout Offline Evaluation ===")
+    print("=== Quillgate AI Offline Evaluation ===")
     print(f"PII Regex Redaction Recall : {total_caught}/{total_expected} ({zero_leaks}/{len(pii_cases)} leak-free)")
     print(f"SSRF Block Rate            : {ssrf_blocked}/{len(ssrf_targets)} (100.0%)")
     print(f"Needle Retrieval@5 ({method}): {'PASS' if needle_found else 'FAIL'}")

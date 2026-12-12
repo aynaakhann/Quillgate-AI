@@ -211,6 +211,8 @@ def save_encrypted_report(
     bytes_local: int,
     bytes_cloud: int,
     payload: dict[str, Any],
+    *,
+    commit: bool = True,
 ) -> Report:
     """Encrypt and persist a research report."""
     report = Report(
@@ -224,8 +226,11 @@ def save_encrypted_report(
         encrypted_blob=encrypt_payload(fernet_key, payload),
     )
     session.add(report)
-    session.commit()
-    session.refresh(report)
+    if commit:
+        session.commit()
+        session.refresh(report)
+    else:
+        session.flush()
     return report
 
 
@@ -285,6 +290,12 @@ def get_user_report(
         "bytes_cloud": rep.bytes_cloud,
         **decrypted,
     }
+
+
+def delete_user_report(session: Session, user_id: int, report_id: int) -> bool:
+    result = session.exec(delete(Report).where(Report.id == report_id, Report.user_id == user_id))
+    session.commit()
+    return bool(result.rowcount)
 
 
 def delete_all_user_data(session: Session, user_id: int) -> dict[str, int]:

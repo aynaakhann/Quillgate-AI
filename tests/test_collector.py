@@ -81,6 +81,49 @@ async def test_max_size_cap_enforced() -> None:
 
 
 @pytest.mark.asyncio
+async def test_redirected_url_respects_robot_specific_rules() -> None:
+    visited = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        visited.append((request.url.host, request.url.path))
+        if request.url.host == "first.example.org":
+            if request.url.path == "/robots.txt":
+                return httpx.Response(404)
+            return httpx.Response(302, headers={"Location": "https://second.example.org/private"})
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: QuillgateAI\nDisallow: /private\n\nUser-agent: *\nAllow: /")
+        raise AssertionError("The Collector fetched a page disallowed for its user agent")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(ValueError, match="Disallowed by robots.txt"):
+            await collector.collect_url(
+                "https://first.example.org/start", client=client, resolver=lambda *_: ["93.184.216.34"],
+            )
+    assert visited == [
+        ("first.example.org", "/robots.txt"), ("first.example.org", "/start"),
+        ("second.example.org", "/robots.txt"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_unavailable_robots_policy_stops_collection() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/robots.txt"
+        return httpx.Response(503)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(ValueError, match="Could not verify robots.txt"):
+            await collector.collect_url(
+                "https://example.org/source", client=client, resolver=lambda *_: ["93.184.216.34"],
+            )
+
+
+def test_invalid_pdf_gets_an_actionable_upload_error() -> None:
+    with pytest.raises(ValueError, match="Could not read PDF"):
+        collector.extract_upload_text("broken.pdf", b"This is not a PDF")
+
+
+@pytest.mark.asyncio
 async def test_offline_mode_blocks_urls_but_allows_cached_and_uploads() -> None:
     with pytest.raises(PermissionError):
         await collector.collect_url("https://example.org", offline_mode=True)
@@ -92,6 +135,16 @@ async def test_offline_mode_blocks_urls_but_allows_cached_and_uploads() -> None:
     uploaded = collector.extract_upload_text("notes.md", b"# Private\nPatient note.")
     assert uploaded["origin"] == "upload"
     assert "Patient note." in uploaded["text"]
+
+
+def test_select_cached_sources_keeps_topic_matches_and_general_overviews() -> None:
+    sources = collector.load_cached_sources()
+    local = collector.select_cached_sources("What does the source say about keeping research data local?", sources)
+    assert [s["source_ref"] for s in local] == ["cached://local_ai_privacy.md"]
+    health = collector.select_cached_sources("What does the source say about hypertension?", sources)
+    assert [s["source_ref"] for s in health] == ["cached://public_health_hypertension.md"]
+    assert collector.select_cached_sources("What are the moons of Neptune?", sources) == []
+    assert collector.select_cached_sources("Summarize the available cached sources", sources) == sources
 
 
 @pytest.mark.asyncio

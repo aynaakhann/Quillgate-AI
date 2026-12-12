@@ -16,9 +16,9 @@ def test_security_headers_and_favicon_present(client: TestClient) -> None:
     fav = client.get("/favicon.ico")
     assert fav.status_code == 200
     assert 'id="app-view"' in resp.text
-    assert 'id="auth-view"' not in resp.text
+    assert 'id="auth-view"' in resp.text
     assert resp.headers.get("cache-control") == "no-store"
-    assert client.get("/api/stats").status_code == 200
+    assert client.get("/api/stats").status_code == 401
 
 
 def test_protected_routes_require_auth(client: TestClient) -> None:
@@ -76,13 +76,21 @@ def test_login_rate_limit_enforced(client: TestClient) -> None:
     assert statuses[5] == 429
 
 
-def test_local_session_unlinks_login_page_and_keeps_cookie_security(
-    client: TestClient,
-) -> None:
+def test_create_account_can_leave_sign_in_as_a_separate_step(client: TestClient) -> None:
+    credentials = {"username": "separate_account", "password": "strongpassword123"}
+    response = client.post("/api/auth/register", json={**credentials, "create_session": False})
+    assert response.status_code == 201
+    assert "set-cookie" not in response.headers
+    assert client.get("/api/auth/me").status_code == 401
+    assert client.post("/api/auth/login", json=credentials).status_code == 200
+    assert client.get("/api/auth/me").json()["username"] == credentials["username"]
+
+
+def test_legacy_shared_workspace_requires_opt_in(client: TestClient, monkeypatch) -> None:
+    monkeypatch.delenv("ENABLE_LEGACY_LOCAL_SESSION", raising=False)
     resp = client.post("/api/auth/local-session")
-    assert resp.status_code == 200
-    assert resp.json()["username"] == "local_researcher"
-    set_cookie = resp.headers.get("set-cookie", "").lower()
-    assert "httponly" in set_cookie
-    assert "samesite=strict" in set_cookie
-    assert client.get("/api/stats").status_code == 200
+    assert resp.status_code == 404
+    assert client.get("/api/stats").status_code == 401
+
+    monkeypatch.setenv("ENABLE_LEGACY_LOCAL_SESSION", "true")
+    assert client.post("/api/auth/local-session").status_code == 404

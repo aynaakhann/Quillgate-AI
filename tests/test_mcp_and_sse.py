@@ -25,12 +25,15 @@ def test_http_chat_test_and_research_sse_endpoints(
         )
 
     async def fake_stream_llm(where: str, model: str, system: str, prompt: str, **kwargs):
-        yield "Hello "
-        yield "from local model [1]."
+        if prompt == "Ping":
+            yield "Hello "
+            yield "from local model."
+        else:
+            yield "The upload contains a private clinic note [1]."
 
     async def fake_collect_stream(where: str, model: str, system: str, prompt: str, **kwargs) -> str:
         if "fact-checker" in system.lower():
-            return "SUPPORTED\nGrounded in uploaded file."
+            return "SUPPORTED"
         return "- [1] Uploaded summary fact."
 
     monkeypatch.setattr(main, "resolve_local_models", fake_resolve)
@@ -68,6 +71,44 @@ def test_http_chat_test_and_research_sse_endpoints(
     reports = client.get("/api/reports").json()
     assert len(reports) == 1
     assert reports[0]["topic"] == "Review uploaded note"
+    assert "event: activity" in research_resp.text
+    assert "event: working_notes" in research_resp.text
+    report_id = reports[0]["id"]
+    report_path = f"/api/reports/{report_id}"
+    saved = client.get(report_path).json()
+    assert saved["sources"][0]["preview"] == "Private clinic note."
+    assert saved["stats"]["bytes_cloud"] == 0
+    assert saved["stats"]["claims_verified"] == 1
+    owner_cookies = dict(client.cookies)
+    proof = client.get(report_path + "/proof")
+    assert proof.status_code == 200
+    assert proof.json()["claim_checks"][0]["status"] == "SUPPORTED"
+    assert "markdown" not in proof.json()
+
+    client.cookies.clear()
+    client.post("/api/auth/register", json={"username": "different_user", "password": "strongpassword123"}).raise_for_status()
+    assert client.get("/api/reports").json() == []
+    assert client.get(report_path + "/proof").status_code == 404
+    assert client.delete(report_path).status_code == 404
+    client.cookies.clear()
+    client.cookies.update(owner_cookies)
+    assert client.delete(report_path).status_code == 200
+    assert client.get(report_path).status_code == 404
+
+    too_many_urls = client.post("/api/research/stream", data={
+        "topic": "Check source limit", "urls": "\n".join(f"https://example.org/{i}" for i in range(6))
+    })
+    assert too_many_urls.status_code == 422
+
+    def fail_audit_write(**_kwargs):
+        raise RuntimeError("Simulated audit write failure")
+
+    monkeypatch.setattr(agents, "append_audit_entry", fail_audit_write)
+    failed_run = client.post("/api/research/stream", data={"topic": "Review uploaded note", "offline_mode": "true"},
+                             files=[("files", ("note.txt", b"Private clinic note.", "text/plain"))])
+    assert "event: error" in failed_run.text
+    assert "event: done" not in failed_run.text
+    assert client.get("/api/reports").json() == []
 
 
 @pytest.mark.asyncio

@@ -17,7 +17,7 @@ _FALLBACK_JWT_SECRET = secrets.token_urlsafe(48)
 
 @dataclass(frozen=True)
 class Settings:
-    """Typed runtime settings for PrivaScout."""
+    """Typed runtime settings for Quillgate AI."""
 
     local_base_url: str
     cloud_base_url: str
@@ -32,6 +32,7 @@ class Settings:
     session_ttl_seconds: int
     cookie_name: str
     force_secure_cookie: bool
+    enable_legacy_local_session: bool
     db_path: Path
     cached_sources_dir: Path
     max_fetch_bytes: int
@@ -54,9 +55,10 @@ def get_settings() -> Settings:
         jwt_secret=os.getenv("JWT_SECRET") or _FALLBACK_JWT_SECRET,
         jwt_algorithm="HS256",
         session_ttl_seconds=int(os.getenv("SESSION_TTL_SECONDS", "86400")),
-        cookie_name="privascout_session",
+        cookie_name="quillgate_session",
         force_secure_cookie=os.getenv("FORCE_SECURE_COOKIE", "false").lower() == "true",
-        db_path=Path(os.getenv("PRIVASCOUT_DB_PATH", str(BASE_DIR / "privascout.db"))),
+        enable_legacy_local_session=os.getenv("ENABLE_LEGACY_LOCAL_SESSION", "false").lower() == "true",
+        db_path=Path(os.getenv("QUILLGATE_DB_PATH", str(BASE_DIR / "quillgate.db"))),
         cached_sources_dir=Path(
             os.getenv("CACHED_SOURCES_DIR", str(BASE_DIR / "cached-sources"))
         ),

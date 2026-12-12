@@ -28,7 +28,7 @@ from app.storage import (
 
 _PASSWORD_HASHER = PasswordHasher()
 _USERNAME_RE = re.compile(r"^[A-Za-z0-9_.\-@]{3,50}$")
-SESSION_INDICATOR_COOKIE = "privascout_has_session"
+SESSION_INDICATOR_COOKIE = "quillgate_has_session"
 
 # Ephemeral in-memory Fernet keys keyed by JWT ID (jti). Never persisted to disk.
 _SESSION_KEYS: dict[str, tuple[bytes, float]] = {}
@@ -38,10 +38,14 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
 class AuthCredentials(BaseModel):
-    """Login and registration request body."""
+    """Account credentials shared by sign-in and registration."""
 
     username: str = Field(min_length=3, max_length=50)
     password: str = Field(min_length=8, max_length=128)
+
+
+class RegistrationCredentials(AuthCredentials):
+    create_session: bool = True
 
 
 @dataclass(frozen=True)
@@ -172,7 +176,7 @@ def get_current_user(request: Request) -> CurrentUser:
 
 @router.post("/register")
 @limiter.limit("5/minute")
-def register(request: Request, creds: AuthCredentials) -> JSONResponse:
+def register(request: Request, creds: RegistrationCredentials) -> JSONResponse:
     """Register a new local user with Argon2id password hash and scrypt salt."""
     username = creds.username.strip()
     if not _USERNAME_RE.match(username):
@@ -197,6 +201,11 @@ def register(request: Request, creds: AuthCredentials) -> JSONResponse:
         db.add(user)
         db.commit()
         db.refresh(user)
+
+    if not creds.create_session:
+        return JSONResponse(
+            {"id": user.id, "username": user.username}, status_code=status.HTTP_201_CREATED
+        )
 
     fernet_key = derive_fernet_key(creds.password, user.kdf_salt)
     return _issue_session_response(
@@ -252,66 +261,17 @@ def _get_or_create_local_user_and_key() -> tuple[User, bytes]:
     return user, derive_fernet_key(settings.jwt_secret, user.kdf_salt)
 
 
-def ensure_local_session_cookie(request: Request, response) -> None:
-    """Attach a valid local_researcher session cookie to a page response if missing."""
-    settings = get_settings()
-    token = request.cookies.get(settings.cookie_name)
-    if token:
-        try:
-            payload = jwt.decode(
-                token,
-                settings.jwt_secret,
-                algorithms=[settings.jwt_algorithm],
-            )
-            jti = payload.get("jti")
-            entry = _SESSION_KEYS.get(str(jti)) if jti else None
-            if entry and entry[1] > time.time():
-                return
-        except jwt.PyJWTError:
-            pass
-
-    user, fernet_key = _get_or_create_local_user_and_key()
-    _prune_expired_sessions()
-    jti = secrets.token_urlsafe(24)
-    now_dt = datetime.now(timezone.utc)
-    exp_dt = now_dt + timedelta(seconds=settings.session_ttl_seconds)
-    _SESSION_KEYS[jti] = (fernet_key, exp_dt.timestamp())
-
-    new_token = jwt.encode(
-        {
-            "sub": str(user.id),
-            "username": user.username,
-            "jti": jti,
-            "iat": int(now_dt.timestamp()),
-            "exp": int(exp_dt.timestamp()),
-        },
-        settings.jwt_secret,
-        algorithm=settings.jwt_algorithm,
-    )
-    is_https = request.url.scheme == "https" or settings.force_secure_cookie
-    response.set_cookie(
-        key=settings.cookie_name,
-        value=new_token,
-        httponly=True,
-        samesite="strict",
-        secure=is_https,
-        max_age=settings.session_ttl_seconds,
-        path="/",
-    )
-    response.set_cookie(
-        key=SESSION_INDICATOR_COOKIE,
-        value="1",
-        httponly=False,
-        samesite="strict",
-        secure=is_https,
-        max_age=settings.session_ttl_seconds,
-        path="/",
-    )
-
-
 @router.post("/local-session")
 def local_session(request: Request) -> JSONResponse:
-    """Issue a local workspace session cookie without requiring a login screen."""
+    """Open an existing legacy workspace on an explicitly enabled loopback server."""
+    loopback = {"127.0.0.1", "::1"}
+    if (
+        not get_settings().enable_legacy_local_session
+        or not request.client
+        or request.client.host not in loopback
+        or request.url.hostname not in (loopback | {"localhost"})
+    ):
+        raise HTTPException(status_code=404, detail="Legacy local session is disabled")
     user, fernet_key = _get_or_create_local_user_and_key()
     return _issue_session_response(request, user, fernet_key)
 

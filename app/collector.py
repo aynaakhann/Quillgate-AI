@@ -18,10 +18,11 @@ from urllib.robotparser import RobotFileParser
 import httpx
 import trafilatura
 from pypdf import PdfReader
+from pypdf.errors import PyPdfError
 
 from app.config import get_settings
 
-USER_AGENT = "PrivaScout/1.0 (+local-privacy-research-agent)"
+USER_AGENT = "QuillgateAI/1.0 (+local-privacy-research-agent)"
 MAX_REDIRECTS = 5
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 CHUNK_SIZE_CHARS = 1200
@@ -105,6 +106,7 @@ async def _safe_http_get(
     timeout_seconds: float,
     client: Optional[httpx.AsyncClient] = None,
     resolver: Optional[ResolverFn] = None,
+    check_robots: bool = False,
 ) -> tuple[str, int, bytes]:
     """Fetch a URL manually validating every redirect hop against SSRF."""
     current_url = await validate_url_ssrf(url, resolver=resolver)
@@ -119,7 +121,9 @@ async def _safe_http_get(
     assert client is not None
     try:
         for _ in range(MAX_REDIRECTS + 1):
-            async with client.stream("GET", current_url) as resp:
+            if check_robots:
+                await _check_robots_txt(current_url, timeout_seconds, client, resolver)
+            async with client.stream("GET", current_url, timeout=timeout_seconds) as resp:
                 if resp.status_code in (301, 302, 303, 307, 308):
                     location = resp.headers.get("location")
                     if not location:
@@ -163,21 +167,19 @@ async def _check_robots_txt(
             client=client,
             resolver=resolver,
         )
-    except ValueError as exc:
-        if "Blocked" in str(exc) or "Unsupported" in str(exc):
-            raise
-        return
-    except httpx.HTTPError:
-        return
+    except httpx.HTTPError as exc:
+        raise ValueError(f"Could not verify robots.txt for {parsed.hostname}") from exc
 
     if status_code in (401, 403):
         raise ValueError("Blocked by robots.txt policy (401/403)")
-    if status_code != 200:
+    if status_code in (404, 410):
         return
+    if status_code != 200:
+        raise ValueError(f"Could not verify robots.txt for {parsed.hostname} (HTTP {status_code})")
 
     rp = RobotFileParser()
     rp.parse(body.decode("utf-8", errors="replace").splitlines())
-    if not rp.can_fetch(USER_AGENT, target_url) and not rp.can_fetch("*", target_url):
+    if not rp.can_fetch(USER_AGENT, target_url):
         raise ValueError(f"Disallowed by robots.txt: {target_url}")
 
 
@@ -236,19 +238,13 @@ async def collect_url(
         raise PermissionError("Offline mode is enabled: live URL collection is disabled")
 
     settings = get_settings()
-    await validate_url_ssrf(url, resolver=resolver)
-    await _check_robots_txt(
-        url,
-        timeout_seconds=settings.fetch_timeout_seconds,
-        client=client,
-        resolver=resolver,
-    )
     final_url, status_code, body = await _safe_http_get(
         url,
         max_bytes=settings.max_fetch_bytes,
         timeout_seconds=settings.fetch_timeout_seconds,
         client=client,
         resolver=resolver,
+        check_robots=True,
     )
     if status_code >= 400:
         raise ValueError(f"HTTP {status_code} while fetching {final_url}")
@@ -285,8 +281,11 @@ def extract_upload_text(filename: str, content: bytes) -> dict[str, Any]:
     if suffix in (".txt", ".md"):
         text = content.decode("utf-8", errors="replace").strip()
     elif suffix == ".pdf":
-        reader = PdfReader(io.BytesIO(content))
-        pages = [page.extract_text() or "" for page in reader.pages]
+        try:
+            reader = PdfReader(io.BytesIO(content))
+            pages = [page.extract_text() or "" for page in reader.pages]
+        except PyPdfError as exc:
+            raise ValueError(f"Could not read PDF '{safe_name}'. Upload an unlocked PDF with extractable text.") from exc
         text = "\n\n".join(p.strip() for p in pages if p.strip()).strip()
     else:
         raise ValueError(f"Unsupported file type '{suffix}' (allowed: .txt, .md, .pdf)")
@@ -349,6 +348,12 @@ def build_numbered_chunks(raw_sources: list[dict[str, Any]]) -> list[SourceChunk
 
 
 _TOKEN_RE = re.compile(r"[a-z0-9]{2,}")
+_CACHE_QUERY_STOP_WORDS = frozenset(
+    "about all an and are as ask at available can could compare describe did do does document documents "
+    "explain find for from give how in is it list me of on or outline please question report say says "
+    "show source sources summarise summarize summary tell that the their them these this those to using "
+    "was what when where which who why will with would you your cached offline".split()
+)
 
 
 def _tokenize(text: str) -> list[str]:
@@ -388,6 +393,21 @@ def _bm25_scores(query: str, docs: list[str]) -> list[float]:
     if max_s <= 0:
         return [0.0] * len(docs)
     return [s / max_s for s in scores]
+
+
+def select_cached_sources(topic: str, sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep topic-matched cached sources, or all sources for a general overview."""
+    terms = sorted(set(_tokenize(topic)) - _CACHE_QUERY_STOP_WORDS)
+    if not terms:
+        return sources
+    texts = [
+        f"{source['title']}\n" + "\n".join(
+            line for line in source["text"].splitlines() if not line.startswith(("URL:", "Source:"))
+        )
+        for source in sources
+    ]
+    scores = _bm25_scores(" ".join(terms), texts)
+    return [source for source, score in zip(sources, scores) if score > 0]
 
 
 def _cosine_similarity(a: list[float], b: list[float]) -> float:

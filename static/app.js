@@ -9,7 +9,21 @@
   const filesInput = document.getElementById("files-input");
   const useCachedInput = document.getElementById("use-cached-input");
   const offlineModeInput = document.getElementById("offline-mode-input");
-  const allowCloudInput = document.getElementById("allow-cloud-input");
+  const cloudInputs = [document.getElementById("allow-public-cloud"), document.getElementById("allow-sensitive-cloud")];
+  const authView = document.getElementById("auth-view");
+  const appView = document.getElementById("app-view");
+  const authForm = document.getElementById("auth-form");
+  const authStatus = document.getElementById("auth-status");
+  const authUsername = document.getElementById("auth-username");
+  const authPassword = document.getElementById("auth-password");
+  const authConfirm = document.getElementById("auth-confirm");
+  const authSubmit = document.getElementById("auth-submit");
+  const authSwitch = document.getElementById("auth-switch");
+  const userLabel = document.getElementById("user-label");
+  const logoutBtn = document.getElementById("logout-btn");
+  const toolActivity = document.getElementById("tool-activity");
+  const notesPanel = document.getElementById("notes-panel");
+  const workingNotes = document.getElementById("working-notes");
   const runBtn = document.getElementById("run-btn");
   const chatTestBtn = document.getElementById("chat-test-btn");
 
@@ -20,6 +34,7 @@
   const pipelineError = document.getElementById("pipeline-error");
   const streamIndicator = document.getElementById("stream-indicator");
   const reportOutput = document.getElementById("report-output");
+  const reportMetrics = document.getElementById("report-metrics");
   const claimsList = document.getElementById("claims-list");
 
   const statPctLocal = document.getElementById("stat-pct-local");
@@ -46,6 +61,7 @@
   let reportBuffer = "";
   let claimResults = [];
   let deleteArmed = false;
+  let activeReportId = null;
 
   function show(el) {
     el.classList.remove("hidden");
@@ -143,7 +159,7 @@
       const span = document.createElement("span");
       if (m.claim.status === "SUPPORTED") {
         span.className = "claim-inline-supported";
-      } else if (m.claim.status === "UNCITED") {
+      } else if (m.claim.status === "UNCITED" || m.claim.status === "UNVERIFIED") {
         span.className = "claim-inline-uncited";
       } else {
         span.className = "claim-inline-unsupported";
@@ -178,9 +194,15 @@
     statBytesCloud.textContent = formatBytes(stats.bytes_cloud);
     statCostSaved.textContent = "$" + Number(stats.estimated_cost_saved_usd).toFixed(4);
     statClaims.textContent = stats.claims_verified + " / " + stats.claims_flagged;
-    if (statGroundedness && stats.groundedness_pct !== undefined) {
-      statGroundedness.textContent = stats.groundedness_pct + "%";
-    }
+    statGroundedness.textContent = stats.claims_verified + stats.claims_flagged > 0
+      ? stats.groundedness_pct + "%" : "—";
+  }
+
+  function renderReportMetrics(stats) {
+    reportMetrics.textContent = "This report · " + stats.pct_local + "% local model traffic · " +
+      formatBytes(stats.bytes_cloud) + " cloud model traffic · " +
+      stats.claims_verified + " verified / " + stats.claims_flagged + " flagged";
+    show(reportMetrics);
   }
 
   async function refreshDashboard() {
@@ -228,6 +250,14 @@
         " flagged";
       li.appendChild(meta);
 
+      const timestamp = document.createElement("time");
+      timestamp.className = "muted tiny";
+      const dateTime = /(?:Z|[+-]\d{2}:\d{2})$/.test(item.created_at) ? item.created_at : item.created_at + "Z";
+      const createdAt = new Date(dateTime);
+      timestamp.dateTime = dateTime;
+      timestamp.textContent = Number.isNaN(createdAt.getTime()) ? item.created_at : createdAt.toLocaleString();
+      li.appendChild(timestamp);
+
       const actions = document.createElement("div");
       actions.className = "history-actions";
 
@@ -244,18 +274,44 @@
       exportLink.className = "btn btn-ghost btn-sm";
       exportLink.textContent = "Export .md";
 
+      const proofLink = document.createElement("a");
+      proofLink.href = "/api/reports/" + item.id + "/proof";
+      proofLink.className = "btn btn-ghost btn-sm";
+      proofLink.textContent = "JSON proof";
+
+      const deleteBtn = document.createElement("button");
+      deleteBtn.type = "button";
+      deleteBtn.className = "btn btn-danger btn-sm";
+      deleteBtn.textContent = "Delete";
+      deleteBtn.addEventListener("click", async function () {
+        if (runBtn.disabled || !window.confirm("Delete this saved report?")) return;
+        try {
+          const response = await fetch("/api/reports/" + item.id, { method: "DELETE" });
+          if (!response.ok) throw new Error();
+          if (activeReportId === item.id) resetRunOutput();
+          deleteStatus.textContent = "Report deleted.";
+          await refreshDashboard();
+        } catch (_) {
+          deleteStatus.textContent = "Could not delete the report.";
+        }
+      });
+
       actions.appendChild(openBtn);
       actions.appendChild(exportLink);
+      actions.appendChild(proofLink);
+      actions.appendChild(deleteBtn);
       li.appendChild(actions);
       historyList.appendChild(li);
     });
   }
 
   async function loadSavedReport(reportId) {
+    if (runBtn.disabled) return;
     const res = await fetch("/api/reports/" + reportId, { credentials: "same-origin" });
     if (!res.ok) return;
     const data = await res.json();
     resetRunOutput();
+    activeReportId = reportId;
     reportBuffer = data.markdown || "";
     claimResults = data.claim_checks || [];
     renderReportWithCitations(reportBuffer);
@@ -265,6 +321,9 @@
     }
     (data.sources || []).forEach(addSourceItem);
     claimResults.forEach(addClaimItem);
+    (data.activity || []).forEach(addActivity);
+    showWorkingNotes(data.working_notes || []);
+    if (data.stats) renderReportMetrics(data.stats);
     setRouteBadge(data.route, data.route === "cloud" ? "Cloud (Approved)" : "Local");
   }
 
@@ -295,13 +354,13 @@
 
   function addClaimItem(claim) {
     const li = document.createElement("li");
-    const isUnsupported = claim.status !== "SUPPORTED";
+    const isUnsupported = claim.status === "UNSUPPORTED";
     li.className = "claim-item" + (isUnsupported ? " unsupported" : "");
 
     const badge = document.createElement("span");
     if (claim.status === "SUPPORTED") {
       badge.className = "badge badge-local";
-    } else if (claim.status === "UNCITED") {
+    } else if (claim.status === "UNCITED" || claim.status === "UNVERIFIED") {
       badge.className = "badge badge-warn";
     } else {
       badge.className = "badge badge-danger";
@@ -325,17 +384,35 @@
   }
 
   function resetRunOutput() {
+    activeReportId = null;
     reportBuffer = "";
     claimResults = [];
     reportOutput.textContent = "";
+    hide(reportMetrics);
     reportOutput.classList.add("muted");
     sourcesList.textContent = "";
     claimsList.textContent = "";
+    toolActivity.textContent = "";
+    showWorkingNotes([]);
     hide(routeBanner);
     hide(healthBanner);
+    warningBanner.textContent = "";
     hide(warningBanner);
     hide(pipelineError);
     setStagePill("");
+  }
+
+  function addActivity(activity) {
+    const entry = document.createElement("li");
+    entry.className = "small";
+    entry.textContent = activity.label + " · " + activity.detail + " · " + activity.duration_ms + " ms";
+    toolActivity.appendChild(entry);
+  }
+
+  function showWorkingNotes(notes) {
+    workingNotes.textContent = notes.join("\n\n");
+    notesPanel.open = false;
+    notesPanel.classList.toggle("hidden", notes.length === 0);
   }
 
   async function consumeSseResponse(response) {
@@ -344,7 +421,7 @@
       let msg = "Request failed (" + response.status + ")";
       try {
         const parsed = JSON.parse(errText);
-        if (parsed.detail) msg = parsed.detail;
+        if (typeof parsed.detail === "string") msg = parsed.detail;
       } catch (_) {}
       pipelineError.textContent = msg;
       show(pipelineError);
@@ -392,8 +469,12 @@
       }
     } else if (eventName === "source") {
       addSourceItem(data);
+    } else if (eventName === "activity") {
+      addActivity(data);
+    } else if (eventName === "working_notes") {
+      showWorkingNotes(data.notes || []);
     } else if (eventName === "source_warning") {
-      warningBanner.textContent = (data.warnings || []).join(" | ");
+      warningBanner.textContent = [warningBanner.textContent, ...(data.warnings || [])].filter(Boolean).join(" | ");
       show(warningBanner);
     } else if (eventName === "route") {
       routeBanner.textContent =
@@ -406,7 +487,7 @@
       if (data.is_health_topic) {
         show(healthBanner);
       }
-      setRouteBadge(data.route, data.route === "cloud" ? "Cloud (Pending/Approved)" : "Local");
+      setRouteBadge(data.route, data.route === "cloud" ? "Cloud approval pending" : "Local");
     } else if (eventName === "approval_required") {
       pendingApproval = { runId: data.run_id, approvalId: data.approval_id };
       modalMeta.textContent =
@@ -432,13 +513,17 @@
     } else if (eventName === "token") {
       reportBuffer += data.text || "";
       renderReportWithCitations(reportBuffer);
+    } else if (eventName === "report_revision") {
+      reportBuffer = data.text || "";
+      renderReportWithCitations(reportBuffer);
     } else if (eventName === "claim_check") {
       claimResults.push(data);
       addClaimItem(data);
       renderReportWithCitations(reportBuffer);
     } else if (eventName === "stats") {
-      renderStats(data);
+      renderReportMetrics(data);
     } else if (eventName === "done") {
+      activeReportId = data.report_id || null;
       setStagePill("done");
       streamIndicator.textContent = "Complete";
       streamIndicator.className = "badge badge-local";
@@ -456,29 +541,115 @@
     const target = pendingApproval;
     pendingApproval = null;
     hide(approvalModal);
-    await fetch("/api/research/" + encodeURIComponent(target.runId) + "/approve", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ approval_id: target.approvalId, approve: approve }),
-    });
+    try {
+      const response = await fetch("/api/research/" + encodeURIComponent(target.runId) + "/approve", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ approval_id: target.approvalId, approve: approve }),
+      });
+      if (!response.ok) throw new Error();
+    } catch (_) {
+      handleSseEvent("error", { message: "Could not record the approval decision. An unanswered request stays local." });
+    }
   }
 
   async function initWorkspace() {
-    await fetch("/api/auth/local-session", {
-      method: "POST",
-      credentials: "same-origin",
-    }).catch(function () {});
-    await refreshDashboard();
+    try {
+      const response = await fetch("/api/auth/me");
+      if (response.status === 401) return;
+      if (!response.ok) throw new Error();
+      const user = await response.json();
+      userLabel.textContent = user.username;
+      show(userLabel);
+      show(logoutBtn);
+      hide(authView);
+      show(appView);
+      await refreshDashboard();
+    } catch (_) {
+      authStatus.textContent = "Could not reach the workspace.";
+    }
   }
 
+  let registering = false;
+
+  function setAuthMode(createAccount) {
+    registering = createAccount;
+    document.getElementById("auth-title").textContent = registering ? "Create a local account" : "Sign in to Quillgate AI";
+    authSubmit.textContent = registering ? "Create account" : "Sign in";
+    authSwitch.textContent = registering ? "Back to sign in" : "Create account";
+    document.getElementById("auth-confirm-field").classList.toggle("hidden", !registering);
+    authConfirm.disabled = !registering;
+    authPassword.autocomplete = registering ? "new-password" : "current-password";
+    authPassword.value = "";
+    authConfirm.value = "";
+    authStatus.textContent = "";
+  }
+
+  authSwitch.addEventListener("click", function () {
+    setAuthMode(!registering);
+    authUsername.focus();
+  });
+
+  authForm.addEventListener("submit", async function (event) {
+    event.preventDefault();
+    const action = registering ? "register" : "login";
+    const credentials = { username: authUsername.value, password: authPassword.value };
+    if (registering && authPassword.value !== authConfirm.value) {
+      authStatus.textContent = "The passwords do not match.";
+      authConfirm.focus();
+      return;
+    }
+    if (registering) credentials.create_session = false;
+    const buttons = authForm.querySelectorAll("button");
+    buttons.forEach(button => { button.disabled = true; });
+    authStatus.textContent = "";
+    try {
+      const response = await fetch("/api/auth/" + action, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(credentials),
+      });
+      if (!response.ok) {
+        const data = await response.json();
+        authStatus.textContent = typeof data.detail === "string" ? data.detail : "Check your details and try again.";
+        return;
+      }
+      if (registering) {
+        const user = await response.json();
+        setAuthMode(false);
+        authUsername.value = user.username;
+        authStatus.textContent = "Account created. Enter your password to sign in.";
+        authPassword.focus();
+        return;
+      }
+      authForm.reset();
+      await initWorkspace();
+    } catch (_) {
+      authStatus.textContent = "Could not reach the workspace.";
+    } finally {
+      buttons.forEach(button => { button.disabled = false; });
+    }
+  });
+
+  logoutBtn.addEventListener("click", async function () {
+    try {
+      const response = await fetch("/api/auth/logout", { method: "POST" });
+      if (!response.ok) throw new Error();
+      window.location.reload();
+    } catch (_) {
+      handleSseEvent("error", { message: "Could not log out. Try again." });
+    }
+  });
+
   offlineModeInput.addEventListener("change", function () {
+    cloudInputs.forEach(input => {
+      input.disabled = offlineModeInput.checked;
+      if (offlineModeInput.checked) input.checked = false;
+    });
     if (offlineModeInput.checked) {
-      allowCloudInput.checked = false;
-      allowCloudInput.disabled = true;
       setRouteBadge("local", "Offline Mode");
     } else {
-      allowCloudInput.disabled = false;
       setRouteBadge("local", "Local-First");
     }
   });
@@ -488,6 +659,7 @@
     resetRunOutput();
     runBtn.disabled = true;
     chatTestBtn.disabled = true;
+    logoutBtn.disabled = true;
     streamIndicator.textContent = "Starting...";
 
     const formData = new FormData();
@@ -495,7 +667,8 @@
     formData.append("urls", urlsInput.value);
     formData.append("use_cached", String(useCachedInput.checked));
     formData.append("offline_mode", String(offlineModeInput.checked));
-    formData.append("allow_cloud", String(allowCloudInput.checked));
+    formData.append("allow_public_cloud", String(cloudInputs[0].checked));
+    formData.append("allow_sensitive_cloud", String(cloudInputs[1].checked));
     for (const file of filesInput.files) {
       formData.append("files", file);
     }
@@ -510,6 +683,7 @@
     } finally {
       runBtn.disabled = false;
       chatTestBtn.disabled = false;
+      logoutBtn.disabled = false;
     }
   });
 
@@ -517,6 +691,7 @@
     resetRunOutput();
     runBtn.disabled = true;
     chatTestBtn.disabled = true;
+    logoutBtn.disabled = true;
     streamIndicator.textContent = "Local";
     streamIndicator.className = "badge badge-local";
     setRouteBadge("local", "Local");
@@ -532,6 +707,7 @@
     } finally {
       runBtn.disabled = false;
       chatTestBtn.disabled = false;
+      logoutBtn.disabled = false;
     }
   });
 

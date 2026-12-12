@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PrivaScout — Privacy-First Research Agent</title>
+  <title>Quillgate AI — Privacy-First Research Agent</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="/static/style.css" />
 </head>
@@ -11,16 +11,42 @@
   <header class="topbar">
     <div class="brand">
       <span class="brand-dot"></span>
-      <strong>PrivaScout</strong>
+      <strong>Quillgate AI</strong>
       <span class="subtitle">Local-First Research Agent</span>
     </div>
     <div class="topbar-right">
       <span id="route-badge" class="badge badge-local">Local-First</span>
-      <span id="user-label" class="user-label">Local Workspace</span>
+      <span id="user-label" class="user-label hidden"></span>
+      <button id="logout-btn" type="button" class="btn btn-ghost btn-sm hidden">Log out</button>
     </div>
   </header>
 
-  <main id="app-view" class="workspace">
+  <main id="auth-view" class="auth-view">
+    <section class="card">
+      <h1 id="auth-title">Sign in to Quillgate AI</h1>
+      <form id="auth-form" class="stack">
+        <label class="field">
+          <span>Username</span>
+          <input id="auth-username" type="text" minlength="3" maxlength="50" autocomplete="username" required />
+        </label>
+        <label class="field">
+          <span>Password</span>
+          <input id="auth-password" type="password" minlength="8" maxlength="128" autocomplete="current-password" required />
+        </label>
+        <label id="auth-confirm-field" class="field hidden">
+          <span>Confirm password</span>
+          <input id="auth-confirm" type="password" minlength="8" maxlength="128" autocomplete="new-password" required disabled />
+        </label>
+        <div class="actions-row">
+          <button id="auth-submit" type="submit" class="btn btn-primary">Sign in</button>
+          <button id="auth-switch" type="button" class="btn btn-secondary">Create account</button>
+        </div>
+        <p id="auth-status" class="muted small" role="status"></p>
+      </form>
+    </section>
+  </main>
+
+  <main id="app-view" class="workspace hidden">
     <section class="panel panel-left">
       <div class="card">
         <h2>Research Task</h2>
@@ -30,7 +56,7 @@
             <textarea id="topic-input" rows="3" required placeholder="e.g., Community strategies for hypertension screening and blood pressure control"></textarea>
           </label>
           <label class="field">
-            <span>Public URLs (one per line, optional)</span>
+            <span>Public URLs (one per line, up to five)</span>
             <textarea id="urls-input" rows="3" placeholder="https://example.org/article"></textarea>
           </label>
           <label class="field">
@@ -40,15 +66,19 @@
           <div class="toggles">
             <label class="toggle">
               <input id="use-cached-input" type="checkbox" autocomplete="off" />
-              <span>Include cached-sources/ (sample offline docs)</span>
+              <span>Include relevant cached sources</span>
             </label>
             <label class="toggle">
               <input id="offline-mode-input" type="checkbox" autocomplete="off" />
               <span>Offline mode (disable cloud &amp; live scraping)</span>
             </label>
             <label class="toggle">
-              <input id="allow-cloud-input" type="checkbox" autocomplete="off" />
-              <span>Use cloud quality (opt-in; redacts &amp; asks approval)</span>
+              <input id="allow-public-cloud" type="checkbox" autocomplete="off" />
+              <span>Allow cloud writing for public data after approval</span>
+            </label>
+            <label class="toggle">
+              <input id="allow-sensitive-cloud" type="checkbox" autocomplete="off" />
+              <span>Allow cloud writing for sensitive data after redaction and approval</span>
             </label>
           </div>
           <div class="actions-row">
@@ -83,13 +113,23 @@
         <div id="pipeline-error" class="alert alert-error hidden"></div>
       </div>
 
+      <div class="card">
+        <h3>Tool Activity</h3>
+        <ul id="tool-activity" class="claims-list"></ul>
+        <details id="notes-panel" class="hidden">
+          <summary>Analyst Working Notes</summary>
+          <pre id="working-notes" class="payload-preview"></pre>
+        </details>
+      </div>
+
       <div class="card report-card">
         <div class="card-header">
           <h2>Live Report</h2>
           <span id="stream-indicator" class="badge badge-muted">Idle</span>
         </div>
+        <p id="report-metrics" class="muted small hidden" aria-live="polite"></p>
         <div id="report-output" class="report-output muted">
-          Submit a topic to watch PrivaScout stream live token by token.
+          Submit a topic to watch Quillgate AI stream live token by token.
         </div>
       </div>
 
@@ -107,13 +147,14 @@
           <h2>Privacy Dashboard</h2>
           <button id="verify-audit-btn" class="btn btn-ghost btn-sm" type="button">Verify Audit Chain</button>
         </div>
+        <p class="muted small">All saved reports · Estimated model traffic</p>
         <div class="stats-grid">
           <div class="stat-box">
-            <span class="stat-label">Data Kept Local</span>
+            <span class="stat-label">Local Model Traffic</span>
             <strong id="stat-pct-local" class="stat-value">100%</strong>
           </div>
           <div class="stat-box">
-            <span class="stat-label">Sent to Cloud</span>
+            <span class="stat-label">Cloud Model Traffic</span>
             <strong id="stat-bytes-cloud" class="stat-value">0 B</strong>
           </div>
           <div class="stat-box">
@@ -126,7 +167,7 @@
           </div>
           <div class="stat-box stat-box-wide">
             <span class="stat-label">Citation Groundedness</span>
-            <strong id="stat-groundedness" class="stat-value">100%</strong>
+            <strong id="stat-groundedness" class="stat-value">—</strong>
           </div>
         </div>
         <div id="audit-status" class="muted small"></div>

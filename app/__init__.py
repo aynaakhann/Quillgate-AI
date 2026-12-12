@@ -1,1 +1,1 @@
-"""PrivaScout privacy-first research agent package."""
+"""Quillgate AI privacy-first research agent package."""

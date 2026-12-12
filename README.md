@@ -1,91 +1,132 @@
-# PrivaScout — Privacy-First Research Agent
+# Quillgate AI
 
-> Research agents that keep your data on your device unless you say otherwise.
+**Privacy-first research agent · Agent Stack 48 · Specialized AI Agents**
 
-PrivaScout is a local-first multi-agent research web app. You sign in, enter a topic, public URLs, or sensitive local documents (`.txt`, `.md`, `.pdf`), and watch five specialized stages stream live token by token: **Collector → Router → Analyst → Writer → Fact-checker**.
+Quillgate AI turns a question, public URLs, and private documents into a source-cited report. It runs the research pipeline on the computer hosting the app. Optional cloud writing requires approval of the exact text the Writer would send.
+
+[Project brief](submission/project-brief.md) · [Recorded demo](submission/quillgate-demo.mp4) · [Cover image](submission/quillgate-cover.png)
+
+The recording shows real local inference on a synthetic document and labels the cloud approval segment as simulated.
+
+## Quickstart
+
+Use Python 3.10 or later and Ollama. The Windows setup and local model runs were verified with Python 3.13. Open Ollama or start `ollama serve` in a separate terminal before pulling the models. [Ollama setup guide](https://docs.ollama.com/quickstart)
+
+```text
+ollama pull llama3.2:1b
+ollama pull qwen2.5:1.5b
+ollama pull gemma3:1b
+```
+
+Run the commands for your shell from the repository root. They create a local `.env` with a generated secret if the file is missing. The app creates `quillgate.db` on first startup.
+
+### Windows PowerShell
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+if (-not (Test-Path -LiteralPath '.env')) {
+    $quillgateSecret = & '.\.venv\Scripts\python.exe' -c "import secrets; print(secrets.token_urlsafe(48))"
+    "JWT_SECRET=$quillgateSecret" | Set-Content -LiteralPath '.env' -Encoding ascii
+}
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+```
+
+### macOS or Linux
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+if [ ! -e .env ]; then
+  printf 'JWT_SECRET=%s\n' "$(python -c 'import secrets; print(secrets.token_urlsafe(48))')" > .env
+fi
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+```
+
+Open [Quillgate AI](http://127.0.0.1:8000), choose **Create account**, then sign in. Run a single worker so the active encryption keys and pending approvals share the same process. Restarting the app requires signing in again.
+
+### Try an offline report
+
+1. Enter **What does the source say about keeping research data local?**
+2. Select **Include relevant cached sources** and **Offline mode**.
+3. Run research and open a numbered citation to inspect the source. The report should show zero cloud model traffic. Use **Encrypted Report History** to reopen the report or export Markdown and JSON proof.
+
+The app also accepts up to five public URLs and `.txt`, `.md`, or text-based `.pdf` uploads up to 5 MiB each. The bundled sources are demo fixtures. Cached-source matching uses keywords, and a topic with no matching evidence can require a relevant upload or URL.
 
 ## Architecture
 
 ```mermaid
-flowchart LR
-    UI["Browser UI (static/)"] -->|"httpOnly SameSite=Strict JWT"| API["FastAPI (app/main.py)"]
-    API --> PIPE["Agent Pipeline (app/agents.py)"]
-    PIPE --> COL["Collector (app/collector.py)\nSSRF Guard + robots.txt + 2MB Cap"]
-    PIPE --> RTR["Router + Redactor (app/router.py, app/redact.py)\nRegex PII + llama3.2:1b"]
-    PIPE --> LOCAL["Local Ollama (app/llm.py)\nqwen2.5:1.5b & gemma3:1b"]
-    PIPE -->|"Sensitive + Cloud Opt-in"| MODAL["Human Approval Modal\nRedacted Payload + SHA-256"]
-    MODAL -->|"Explicit Approve"| CLOUD["Single Cloud Chokepoint (app/llm.py)\nRedacted Text Only"]
-    MODAL -->|"Deny"| LOCAL
-    CLOUD -->|"Local Placeholder Restore"| PIPE
-    PIPE --> DB["SQLite + Fernet + Hash-Chained Audit\n(app/storage.py)"]
+flowchart TB
+    Browser["Browser workspace"]
+    Web["Public websites"]
+    Cloud["Optional cloud model"]
+
+    subgraph Host["Computer running Quillgate AI"]
+        API["FastAPI and account sessions"]
+        Research["Collector → Router → Analyst"]
+        LocalWriter["Writer on local Ollama"]
+        Approval{"Approve payload and SHA-256?"}
+        Gateway["Cloud Writer gateway"]
+        Checker["Local Fact-checker"]
+        Storage["SQLite with encrypted reports and audit log"]
+
+        API --> Research
+        Research -->|Default, offline or privacy check fails| LocalWriter
+        Research -->|Cloud opt-in, redact sensitive text| Approval
+        Approval -->|Deny or timeout| LocalWriter
+        Approval -->|Approve| Gateway
+        LocalWriter --> Checker
+        Gateway -->|Restore placeholders locally| Checker
+        Checker --> Storage
+    end
+
+    Browser <-->|Sign-in, research requests and live SSE| API
+    Research -->|Public URL collection in online mode| Web
+    Gateway <-->|Approved text and Writer response| Cloud
 ```
 
-## Privacy & Security Guarantee
+| Stage | Implementation |
+| --- | --- |
+| Collector | [Collector](app/collector.py) extracts public pages, uploads, and cached sources. Public pages are checked against `robots.txt` and have a 2 MiB response cap and a 10-second per-operation network timeout. Large inputs are ranked with BM25 and can use local embeddings. |
+| Router | [Router](app/router.py) uses regex checks and local `llama3.2:1b` to classify sensitivity and select the writing route. |
+| Analyst | [Pipeline](app/agents.py) uses local `qwen2.5:1.5b` to extract numbered evidence notes. |
+| Writer | [Gateway](app/llm.py) streams a report from local `qwen2.5:1.5b` or an approved OpenAI-compatible provider. When a draft omits usable citations, the pipeline can show directly quoted source excerpts. |
+| Fact-checker | [Pipeline](app/agents.py) checks direct quotations and uses local `gemma3:1b` to evaluate paraphrases. The report distinguishes supported, unsupported, unverified, and uncited claims. |
+| Storage | [Storage](app/storage.py) saves the encrypted report and its metadata-only, hash-chained audit entry in one transaction. |
 
-- **What stays local by default:**
-  - All uploaded documents (`.txt`, `.md`, `.pdf`) are classified `Sensitive` and processed **locally only** by default.
-  - **Collector**, **Router** (`llama3.2:1b`), **Analyst** (`qwen2.5:1.5b`), and **Fact-checker** (`gemma3:1b`) always run on your device.
-  - Reports are encrypted at rest in SQLite using **Fernet** with a key derived from your password (`scrypt`), held strictly in server session memory.
-  - Passwords use **Argon2id**; sessions use `httpOnly; SameSite=Strict` JWT cookies; login/register endpoints are rate-limited (`5/minute` per IP).
-  - Prompts, document text, and API keys are **never logged**—only metadata (`timestamp`, `route`, `bytes_local`, `bytes_cloud`, `approval_granted`) in a SHA-256 hash-chained audit log.
-- **What can leave, and only when approved:**
-  - Only the **Writer** stage can optionally escalate to an OpenAI-compatible cloud endpoint (`CLOUD_BASE_URL`), and **never** without `router.py` approval **and** your explicit confirmation in the Approval Modal showing the exact SHA-256-bound payload.
-  - If the task or sources are `Sensitive` and you opt into cloud quality, emails, phones, IDs, and person names are redacted into placeholders (`[EMAIL_1]`, `[PERSON_1]`, etc.) before you approve, and restored locally in your browser/report.
-- **Offline Mode:**
-  - Disables both the cloud client and outbound HTTP scraping; runs cleanly on `cached-sources/` and uploaded files.
+## Privacy model
 
-## Quickstart
+- **Default route.** Uploaded files are classified as sensitive. The Collector, Router, Analyst, and Fact-checker operate on the app host. Offline mode skips public fetching and forces local writing. Public URL collection in online mode contacts the requested sites.
+- **Cloud opt-in.** Public tasks and sensitive tasks have separate switches. For sensitive tasks, the app attempts to redact emails, phone numbers, IDs, and person names in the Writer input. The approval dialog shows the exact system prompt and Writer input with their SHA-256. Only the approved text is sent. A denied or expired request uses the local Writer. Review the preview for private details that automated redaction may miss.
+- **Accounts and storage.** Passwords are hashed with Argon2id. A password-derived Fernet key encrypts the report text, evidence notes, and previews. JWT session cookies are `HttpOnly` and `SameSite=Strict`, with `Secure` on HTTPS. SQLite also stores account records and audit metadata. Deleting all research data clears reports and audit records for the signed-in account and retains the account.
+- **Metrics.** The dashboard aggregates tracked model inputs and outputs across saved reports. Each report shows its own estimates. Cloud traffic includes the Writer request and response. Public-page downloads and network overhead are outside this measure.
+- **Hosting.** Local means the machine that runs FastAPI and Ollama. A shared installation processes uploads on its host. The included quickstart binds to loopback. Review authentication, request limits, and outbound network isolation before exposing the app to untrusted users. [OWASP outbound request guidance](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html)
 
-### 1. Pull Local Models (Ollama)
+### Optional configuration
 
-```bash
-ollama pull qwen2.5:1.5b
-ollama pull gemma3:1b
-ollama pull llama3.2:1b
-```
+See [`.env.example`](.env.example) for provider settings. Set `CLOUD_BASE_URL`, `CLOUD_API_KEY`, and `CLOUD_MODEL` only if you want to test actual cloud writing. Set `QUILLGATE_DB_PATH` to use a different local SQLite file. Keep `.env`, local databases, uploads, and private reference documents outside public source control.
 
-### 2. Configure & Run
+## Verification
 
-```bash
-cd privascout
-python -m venv .venv
-# Windows: .venv\Scripts\activate
-# macOS/Linux: source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env  # set JWT_SECRET and optional CLOUD_API_KEY
-uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
-```
-
-Open `http://127.0.0.1:8000`. *(Run with `--workers 1` so in-memory session encryption keys and approval gates stay shared in one process.)*
-
-### 3. Run Tests & Offline Evaluation
+With the virtual environment active, run:
 
 ```bash
-pytest -v
+python -m pytest -q
 python eval/benchmark.py
+python eval/mixed_citations.py
 ```
 
-**Upgraded Research Capabilities:**
-- **Local Hybrid Retrieval (`app/collector.py`)**: Uses Ollama local embeddings (`nomic-embed-text`) + BM25 lexical scoring to select top-12 topic-relevant chunks from large PDFs on-device.
-- **Sliding-Window NER + Post-Redaction Verification (`app/redact.py`)**: Scans full documents in 2,500-char overlapping windows and verifies zero regex PII leaks before the Approval Modal.
-- **Full Claim Groundedness (`app/agents.py`, `app/stats.py`)**: Checks multi-source `[n]` citations, flags uncited substantive assertions (`UNCITED`), and highlights supported/flagged claims inline in the report.
+On PowerShell without activation, use `.\.venv\Scripts\python.exe` in place of `python`.
 
-## MCP Server (Track 02)
+The suite covers authentication and report ownership, URL protection, offline routing, the approval gate, encryption, audit integrity, and storage rollback. The mixed-citations check needs running local Ollama models. It supplies one supported statement and one contradiction to the real checker using a temporary database.
 
-`app/mcp_server.py` exposes three tools over the Model Context Protocol (`collect_url`, `redact_text`, `route_task`) using the official `mcp` Python SDK:
+For a local demo page, run `python -m http.server 8010 --bind 127.0.0.1 --directory submission`, then open [localhost:8010](http://127.0.0.1:8010/).
 
-```bash
-python -m app.mcp_server
-```
+## MCP tools
 
-Example MCP client call sequence:
-1. `route_task(text="Summarize Alice's clinic note", offline_mode=False, allow_cloud=True)`
-2. `redact_text(text="Alice Mercer, alice@example.org")`
-3. `collect_url(url="https://example.org/public-health")`
+Run `python -m app.mcp_server` from the repository root to start the optional MCP server over stdio. It exposes `collect_url`, `redact_text`, and `route_task`. The last tool returns a route decision for the caller to inspect. Start Ollama for local classification and name detection.
 
-## Honest Limits
+## Limits
 
-- Small local 1B–1.5B models are weaker than frontier cloud models; the `gemma3:1b` fact-checker flags unsupported claims to reduce errors, not eliminate them.
-- Offline mode works on `cached-sources/` or uploaded files because live URL scraping requires internet access.
-- Live scraping strictly respects each site's `robots.txt` and blocks localhost/private/link-local IPs; prefer public data and APIs.
-- **Not medical advice.** A human must review any health-related output.
+Small local models can miss relevant evidence or misclassify claims. Review sources before relying on a report. Scanned PDFs need a text layer or prior OCR. Offline research requires an uploaded or matching cached source. Health-related reports are for research and require human review.

@@ -1,4 +1,4 @@
-You are helping build PrivaScout, a privacy-first research agent.
+You are helping build Quillgate AI, a privacy-first research agent.
 
 Stack: Python 3.10+, FastAPI, SQLModel + SQLite, OpenAI-compatible clients
 (Ollama at LOCAL_BASE_URL, optional cloud at CLOUD_BASE_URL), plain HTML/JS frontend.

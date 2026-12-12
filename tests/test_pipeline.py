@@ -8,7 +8,47 @@ from pathlib import Path
 import pytest
 
 from app import agents, llm, redact, router
+from app.collector import SourceChunk
 from app.storage import get_session, list_user_reports, verify_audit_chain
+
+
+def test_citations_remain_attached_on_either_side_of_sentence_punctuation() -> None:
+    report = "Sample A is 78 years old. [1] Sample B is 59 years old [2]."
+    assert agents._split_sentences(report) == [
+        "Sample A is 78 years old. [1]", "Sample B is 59 years old [2]."
+    ]
+    assert agents._parse_fact_check_reply("SUPPORTED\nThe source does not list unsupported claims.")[0] == "SUPPORTED"
+    assert agents._parse_fact_check_reply("I cannot tell.\nSUPPORTED")[0] == "UNVERIFIED"
+    assert agents._parse_fact_check_reply("SUPPORTED") == ("SUPPORTED", "")
+
+
+def test_verifier_uses_relevant_passages_from_the_cited_sources() -> None:
+    sources = {1: "The archive is closed.", 2: "# Library access\n\nPublic access to the library is free."}
+    assert agents._select_cited_passages("Library access is available to everyone.", sources) == [
+        (2, "Public access to the library is free.")
+    ]
+    assert agents._select_cited_passages("Pine trees grow slowly.", sources) == []
+
+
+def test_uncited_report_can_use_exact_excerpts_from_wrapped_pdf_text() -> None:
+    chunk = SourceChunk(
+        id=1, title="Privacy policy", origin="upload", source_ref="upload://policy.pdf",
+        text="Sensitive data with cloud opt-in\nShow the exact redacted payload in an approval dialog\nSend only after the user approves",
+    )
+    excerpts = agents._source_excerpts("What approval is required for sensitive cloud data?", [chunk])
+    assert "Show the exact redacted payload" in excerpts
+    assert "[1]" in excerpts
+
+
+def test_uncited_draft_can_find_exact_evidence_for_a_paraphrased_topic() -> None:
+    chunk = SourceChunk(
+        id=1, title="Local model notes", origin="cached", source_ref="cached://local.md",
+        text="# Local model notes\nURL: https://example.org/local\n\n"
+             "Running local language models keeps sensitive text off third-party inference APIs.",
+    )
+    draft = "Keeping research data local helps keep sensitive text off third-party inference APIs."
+    excerpts = agents._source_excerpts("What does the source say about keeping research data local?", [chunk], draft)
+    assert excerpts == "- Running local language models keeps sensitive text off third-party inference APIs [1]."
 
 
 @pytest.mark.asyncio
@@ -57,15 +97,16 @@ async def test_pipeline_local_health_with_fact_check_and_encryption(
 
     async def fake_collect_stream(where: str, model: str, system: str, prompt: str, **kwargs) -> str:
         if "fact-checker" in system.lower():
-            if "unsupported" in prompt.lower():
+            if "instant hypertension" in prompt.lower():
                 return "UNSUPPORTED\nNot present in chunk."
-            return "SUPPORTED\nConfirmed by chunk."
+            return "SUPPORTED"
         return "- [1] Regular screening lowers blood pressure."
 
     async def fake_stream_llm(where: str, model: str, system: str, prompt: str, **kwargs):
         assert where == "local"
         yield "Regular blood pressure screening helps early detection [1]. "
-        yield "Unsupported miracle claim [1]. "
+        yield "Blood pressure checks cause instant hypertension [1]. "
+        yield "Weather instruments record temperatures accurately [1]. "
         yield "This long uncited sentence claims a major outcome without citing any source."
 
     async def fake_resolve():
@@ -85,8 +126,11 @@ async def test_pipeline_local_health_with_fact_check_and_encryption(
         fernet_key=fernet_key,
         topic="Hypertension screening",
         urls=[],
-        uploaded_sources=[],
-        use_cached=True,
+        uploaded_sources=[{
+            "title": "Sample note", "source_ref": "upload://sample.txt", "origin": "upload",
+            "text": "Routine blood pressure checks help clinicians detect hypertension early.",
+        }],
+        use_cached=False,
         offline_mode=True,
         allow_cloud=False,
     ):
@@ -106,8 +150,10 @@ async def test_pipeline_local_health_with_fact_check_and_encryption(
 
     checks = [e["data"] for e in events if e["event"] == "claim_check"]
     assert any(c["status"] == "SUPPORTED" for c in checks)
+    assert checks[0]["reason"] == "[1] Routine blood pressure checks help clinicians detect hypertension early."
     assert any(c["status"] == "UNSUPPORTED" for c in checks)
     assert any(c["status"] == "UNCITED" for c in checks)
+    assert any(c["status"] == "UNVERIFIED" for c in checks)
 
     stats_evt = next(e["data"] for e in events if e["event"] == "stats")
     assert "groundedness_pct" in stats_evt

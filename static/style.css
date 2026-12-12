@@ -506,3 +506,18 @@ body {
   font-size: 0.75rem;
   margin: 0;
 }
+
+.auth-view {
+  width: min(100% - 2rem, 430px);
+  margin: 6vh auto;
+}
+
+.auth-view h1 {
+  margin: 0 0 1rem;
+  font-size: 1.3rem;
+}
+
+#notes-panel summary {
+  cursor: pointer;
+  margin: 0.6rem 0;
+}
